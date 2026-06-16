@@ -62,8 +62,80 @@ type SpeechRecognitionLike = {
   stop: () => void;
 };
 
+type AIWaterCursor = {
+  moveTo?: (x: number, y: number) => void;
+  show?: (point?: Point) => void;
+  hide?: () => void;
+  destroy?: () => void;
+};
+
+type AIWaterTrigger = {
+  dismiss?: () => void;
+  destroy?: () => void;
+};
+
+type AIWaterCommandChip = {
+  show?: (point?: Point, text?: string) => void;
+  moveTo?: (x: number, y: number) => void;
+  setText?: (text: string) => void;
+  hide?: () => void;
+  destroy?: () => void;
+};
+
+type AIWaterVoiceBubble = {
+  startListening?: (point?: Point) => void;
+  stopListening?: () => void;
+  setTranscript?: (text: string) => void;
+  show?: (point?: Point, text?: string) => void;
+  hide?: () => void;
+  destroy?: () => void;
+};
+
+type AIWaterMotionEffect = {
+  show?: (payload?: unknown) => void;
+  update?: (payload?: unknown) => void;
+  hide?: () => void;
+  destroy?: () => void;
+};
+
+type AIWaterWaterRippleLayer = {
+  play?: () => void;
+  start?: () => void;
+  stop?: () => void;
+  setScale?: (scale: number) => AIWaterWaterRippleLayer;
+  destroy?: () => void;
+};
+
+type AIWaterEdgeGlowLayer = {
+  start?: () => void;
+  stop?: () => void;
+  setOptions?: (options?: Record<string, unknown>) => AIWaterEdgeGlowLayer;
+  destroy?: () => void;
+};
+
+type AIWaterTableSwipeMerge = {
+  clear?: () => AIWaterTableSwipeMerge;
+  destroy?: () => void;
+};
+
+type AIWaterRuntime = {
+  createCursor?: (options?: Record<string, unknown>) => AIWaterCursor;
+  createCursorTrigger?: (options?: Record<string, unknown>) => AIWaterTrigger;
+  createCommandChip?: (options?: Record<string, unknown>) => AIWaterCommandChip;
+  createVoiceInputBubble?: (options?: Record<string, unknown>) => AIWaterVoiceBubble;
+  createWaterRippleLayer?: (options?: Record<string, unknown>) => AIWaterWaterRippleLayer;
+  createEdgeGlowLayer?: (options?: Record<string, unknown>) => AIWaterEdgeGlowLayer;
+  createSelectionRipple?: (options?: Record<string, unknown>) => AIWaterMotionEffect;
+  createTextTransformLoader?: (options?: Record<string, unknown>) => AIWaterMotionEffect;
+  createMergeGesture?: (options?: Record<string, unknown>) => AIWaterMotionEffect;
+  createTableMergeLoader?: (options?: Record<string, unknown>) => AIWaterMotionEffect;
+  createTableSwipeMerge?: (options?: Record<string, unknown>) => AIWaterTableSwipeMerge;
+};
+
 declare global {
   interface Window {
+    AIWater?: AIWaterRuntime;
+    __aiWaterRemoteLoadPromise?: Promise<AIWaterRuntime | null>;
     __waterPhaseMotionData?: {
       motionPhase: DemoPhase;
       cursorPosition: Point;
@@ -89,11 +161,20 @@ const phaseOrder: DemoPhase[] = [
   'mergeCompleted',
 ];
 
+const mergeStartPhases: DemoPhase[] = ['waterPointer', 'selected', 'completed'];
+
 const originalResult =
   '实验结束时，高频组和适度组差距比想象中大很多，尤其是留存率这块。';
 
 const demoVoiceCommand = '结果加点数据';
 const useBrowserSpeechRecognition = false;
+const remoteAIWaterBase =
+  'https://raw.githubusercontent.com/Pingo-od/ai-water-interactions/main/ai-water-interactions';
+const remoteAIWaterScriptUrl = `${remoteAIWaterBase}/dist/ai-water-interactions.js`;
+const remoteAIWaterCssUrl = `${remoteAIWaterBase}/dist/ai-water-interactions.css`;
+const remoteAIWaterCursorAssetUrl = `${remoteAIWaterBase}/assets/ai-cursor.svg`;
+const remoteAIWaterCommandChipAssetUrl = `${remoteAIWaterBase}/assets/ai-cursor-command-chip.svg`;
+const remoteAIWaterEdgeGlowAssetUrl = `${remoteAIWaterBase}/assets/edge-glow-pad-edge-only.png`;
 
 const revisedResult =
   '实验结束时，三组学生在各核心指标上呈现出显著分化（F=14.37，p<0.001）。适度使用组在课程掌握度（92%）与知识留存率（84%）上均优于其余两组，表明高强度 AI 使用对深层记忆编码存在抑制效应。';
@@ -150,20 +231,424 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+function safeCall(fn: (() => void) | undefined) {
+  try {
+    fn?.();
+  } catch (error) {
+    console.warn('[AIWater] Remote motion call failed', error);
+  }
+}
+
+function loadRemoteAIWater() {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (window.AIWater) return Promise.resolve(window.AIWater);
+  if (window.__aiWaterRemoteLoadPromise) return window.__aiWaterRemoteLoadPromise;
+
+  window.__aiWaterRemoteLoadPromise = (async () => {
+    const cacheKey = Date.now();
+    try {
+      const [cssResult, jsResponse] = await Promise.all([
+        fetch(`${remoteAIWaterCssUrl}?t=${cacheKey}`, { cache: 'no-store' }).catch((error) => {
+          console.warn('[AIWater] Remote CSS unavailable, using local fallback styles', error);
+          return null;
+        }),
+        fetch(`${remoteAIWaterScriptUrl}?t=${cacheKey}`, { cache: 'no-store' }),
+      ]);
+
+      if (!jsResponse.ok) {
+        throw new Error(`Remote AIWater script load failed: js ${jsResponse.status}`);
+      }
+
+      if (cssResult?.ok) {
+        const cssText = await cssResult.text();
+        const style = document.createElement('style');
+        style.dataset.aiWaterRemote = 'true';
+        style.textContent = cssText;
+        document.head.append(style);
+      }
+
+      const jsText = await jsResponse.text();
+
+      const script = document.createElement('script');
+      const scriptUrl = URL.createObjectURL(new Blob([jsText], { type: 'text/javascript' }));
+      script.src = scriptUrl;
+      document.head.append(script);
+      await new Promise<void>((resolve, reject) => {
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Remote AIWater script execution failed'));
+      });
+      URL.revokeObjectURL(scriptUrl);
+
+      return window.AIWater ?? null;
+    } catch (error) {
+      console.warn('[AIWater] Falling back to local CSS motion', error);
+      return null;
+    }
+  })();
+
+  return window.__aiWaterRemoteLoadPromise;
+}
+
+function useRemoteAIWater({
+  phase,
+  cursorPosition,
+  voiceTranscript,
+  voiceStatus,
+  mergeCommandText,
+  selectionRect,
+  targetTextRect,
+  tableRect,
+  tableElement,
+  mergePath,
+  setGuidedPhase,
+  setCursorPosition,
+}: {
+  phase: DemoPhase;
+  cursorPosition: Point;
+  voiceTranscript: string;
+  voiceStatus: 'idle' | 'listening' | 'unsupported' | 'error';
+  mergeCommandText: string;
+  selectionRect: MotionRect;
+  targetTextRect: MotionRect;
+  tableRect: MotionRect;
+  tableElement: HTMLDivElement | null;
+  mergePath: Point[];
+  setGuidedPhase: (phase: DemoPhase) => void;
+  setCursorPosition: React.Dispatch<React.SetStateAction<Point>>;
+}) {
+  const [runtime, setRuntime] = useState<AIWaterRuntime | null>(null);
+  const cursorRef = useRef<AIWaterCursor | null>(null);
+  const triggerRef = useRef<AIWaterTrigger | null>(null);
+  const commandChipRef = useRef<AIWaterCommandChip | null>(null);
+  const voiceBubbleRef = useRef<AIWaterVoiceBubble | null>(null);
+  const wakeRippleRef = useRef<AIWaterWaterRippleLayer | null>(null);
+  const edgeGlowRef = useRef<AIWaterEdgeGlowLayer | null>(null);
+  const tableSwipeRef = useRef<AIWaterTableSwipeMerge | null>(null);
+  const futureEffectsRef = useRef<Record<string, AIWaterMotionEffect | null>>({});
+  const phaseRef = useRef(phase);
+  const previousPhaseRef = useRef(phase);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadRemoteAIWater().then((nextRuntime) => {
+      if (!cancelled) setRuntime(nextRuntime);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!runtime) return undefined;
+
+    if (!cursorRef.current && typeof runtime.createCursor === 'function') {
+      cursorRef.current = runtime.createCursor({
+        assetUrl: remoteAIWaterCursorAssetUrl,
+        width: 133,
+        height: 131,
+        hotspotX: 50,
+        hotspotY: 37,
+      });
+    }
+
+    if (!commandChipRef.current && typeof runtime.createCommandChip === 'function') {
+      commandChipRef.current = runtime.createCommandChip({
+        assetUrl: remoteAIWaterCommandChipAssetUrl,
+        text: '说出任何你想问的...',
+        width: 365,
+        height: 198,
+        offsetX: -28,
+        offsetY: -70,
+      });
+    }
+
+    if (!voiceBubbleRef.current && typeof runtime.createVoiceInputBubble === 'function') {
+      voiceBubbleRef.current = runtime.createVoiceInputBubble({
+        text: '正在聆听...',
+        listeningText: '正在聆听...',
+        unsupportedText: '浏览器不支持语音识别',
+        cursorAssetUrl: remoteAIWaterCursorAssetUrl,
+        lang: 'zh-CN',
+      });
+    }
+
+    if (!wakeRippleRef.current && typeof runtime.createWaterRippleLayer === 'function') {
+      wakeRippleRef.current = runtime.createWaterRippleLayer({
+        fullScreen: true,
+        autoPlay: false,
+        loop: false,
+        duration: 2600,
+        renderScale: 0.68,
+        maxRenderPixels: 180000,
+        maxDpr: 1.25,
+        sourceX: 0.5,
+        sourceY: 1.05,
+        ringCount: 3,
+        scale: 0.5,
+      });
+    }
+
+    if (!edgeGlowRef.current && typeof runtime.createEdgeGlowLayer === 'function') {
+      edgeGlowRef.current = runtime.createEdgeGlowLayer({
+        fullScreen: true,
+        autoPlay: false,
+        assetUrl: remoteAIWaterEdgeGlowAssetUrl,
+      });
+    }
+
+    return () => {
+      safeCall(() => cursorRef.current?.destroy?.());
+      safeCall(() => commandChipRef.current?.destroy?.());
+      safeCall(() => voiceBubbleRef.current?.destroy?.());
+      safeCall(() => wakeRippleRef.current?.destroy?.());
+      safeCall(() => edgeGlowRef.current?.destroy?.());
+      safeCall(() => tableSwipeRef.current?.destroy?.());
+      Object.values(futureEffectsRef.current).forEach((effect) => safeCall(() => effect?.destroy?.()));
+      cursorRef.current = null;
+      commandChipRef.current = null;
+      voiceBubbleRef.current = null;
+      wakeRippleRef.current = null;
+      edgeGlowRef.current = null;
+      tableSwipeRef.current = null;
+      futureEffectsRef.current = {};
+    };
+  }, [runtime]);
+
+  useEffect(() => {
+    if (!runtime || triggerRef.current || typeof runtime.createCursorTrigger !== 'function') {
+      return undefined;
+    }
+
+    triggerRef.current = runtime.createCursorTrigger({
+      autoHide: false,
+      shakeThreshold: 2,
+      shakeWindow: 1100,
+      minShakeDistance: 8,
+      minShakeSpeed: 80,
+      horizontalDominance: 1.05,
+      cursor: cursorRef.current ?? undefined,
+      cursorOptions: {
+        assetUrl: remoteAIWaterCursorAssetUrl,
+        width: 133,
+        height: 131,
+        hotspotX: 50,
+        hotspotY: 37,
+      },
+      onActivate: ({ point }: { point?: Point }) => {
+        if (phaseRef.current === 'writing' || phaseRef.current === 'scrolled') {
+          setGuidedPhase('waterPointer');
+          if (point) cursorRef.current?.moveTo?.(point.x, point.y);
+        }
+      },
+    });
+
+    return () => {
+      safeCall(() => triggerRef.current?.destroy?.());
+      triggerRef.current = null;
+    };
+  }, [runtime, setGuidedPhase]);
+
+  useEffect(() => {
+    if (!runtime || !tableElement || tableSwipeRef.current || typeof runtime.createTableSwipeMerge !== 'function') {
+      return undefined;
+    }
+
+    tableSwipeRef.current = runtime.createTableSwipeMerge({
+      target: tableElement,
+      cursorAssetUrl: remoteAIWaterCursorAssetUrl,
+      finishDelay: 900,
+      clearTrailDelay: 900,
+      onSelect: (payload?: { rect?: { left: number; top: number; width: number; height: number } }) => {
+        if (!mergeStartPhases.includes(phaseRef.current) && phaseRef.current !== 'mergeGesture') {
+          tableSwipeRef.current?.clear?.();
+          return;
+        }
+
+        if (phaseRef.current !== 'mergeGesture') {
+          setGuidedPhase('mergeGesture');
+        }
+
+        const rect = payload?.rect;
+        if (rect) {
+          setCursorPosition({
+            x: rect.left + rect.width + 22,
+            y: rect.top + rect.height + 22,
+          });
+        }
+      },
+      onMerge: (payload?: { rect?: { left: number; top: number; width: number; height: number } }) => {
+        if (!mergeStartPhases.includes(phaseRef.current) && phaseRef.current !== 'mergeGesture') {
+          tableSwipeRef.current?.clear?.();
+          return;
+        }
+
+        const rect = payload?.rect;
+        if (rect) {
+          setCursorPosition({
+            x: rect.left + rect.width + 30,
+            y: rect.top + rect.height + 26,
+          });
+        }
+
+        setGuidedPhase('mergePrompt');
+      },
+    });
+
+    return () => {
+      safeCall(() => tableSwipeRef.current?.destroy?.());
+      tableSwipeRef.current = null;
+    };
+  }, [runtime, setCursorPosition, setGuidedPhase, tableElement]);
+
+  useEffect(() => {
+    if (!runtime) return;
+    const previousPhase = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
+
+    if (phase === 'mergeProcessing' || phase === 'mergeCompleted') {
+      safeCall(() => tableSwipeRef.current?.clear?.());
+    }
+
+    if (
+      phase === 'waterPointer' &&
+      (previousPhase === 'writing' || previousPhase === 'scrolled')
+    ) {
+      safeCall(() => wakeRippleRef.current?.play?.());
+    }
+
+    if (isWaterPhase(phase)) {
+      safeCall(() => edgeGlowRef.current?.start?.());
+    } else {
+      safeCall(() => edgeGlowRef.current?.stop?.());
+    }
+
+    const cursor = cursorRef.current;
+    const chip = commandChipRef.current;
+    const voice = voiceBubbleRef.current;
+    const hasTableSwipeMerge = typeof runtime.createTableSwipeMerge === 'function';
+    const shouldShowCursor =
+      phase === 'waterPointer' ||
+      phase === 'selected' ||
+      phase === 'processing' ||
+      phase === 'completed' ||
+      phase === 'mergeGesture' ||
+      phase === 'mergePrompt' ||
+      phase === 'mergeProcessing' ||
+      phase === 'mergeCompleted';
+    const shouldShowVoice = phase === 'listening';
+    const chipText = phase === 'mergePrompt' ? mergeCommandText || ' ' : '说出任何你想问的...';
+    const shouldShowChip = phase === 'waterPointer' || phase === 'selected';
+    const shouldShowStandaloneCursor = shouldShowCursor && !shouldShowChip && !(hasTableSwipeMerge && phase === 'mergeGesture');
+
+    safeCall(() => cursor?.moveTo?.(cursorPosition.x, cursorPosition.y));
+
+    if (shouldShowVoice) {
+      safeCall(() => cursor?.hide?.());
+      safeCall(() => chip?.hide?.());
+      safeCall(() => voice?.show?.(cursorPosition, voiceTranscript || (voiceStatus === 'unsupported' ? '浏览器不支持语音识别' : '正在聆听...')));
+      return;
+    }
+
+    safeCall(() => voice?.hide?.());
+    if (shouldShowStandaloneCursor) {
+      safeCall(() => cursor?.show?.(cursorPosition));
+    } else {
+      safeCall(() => cursor?.hide?.());
+    }
+
+    if (shouldShowChip) {
+      safeCall(() => chip?.show?.(cursorPosition, chipText));
+    } else {
+      safeCall(() => chip?.hide?.());
+    }
+  }, [cursorPosition, mergeCommandText, phase, runtime, voiceStatus, voiceTranscript]);
+
+  useEffect(() => {
+    if (!runtime) return;
+    const voice = voiceBubbleRef.current;
+    if (phase !== 'listening') return;
+    safeCall(() => voice?.setTranscript?.(voiceTranscript || (voiceStatus === 'unsupported' ? '浏览器不支持语音识别' : '正在聆听...')));
+  }, [phase, runtime, voiceStatus, voiceTranscript]);
+
+  useEffect(() => {
+    if (!runtime) return;
+    const getEffect = (key: string, factoryName: keyof AIWaterRuntime) => {
+      if (futureEffectsRef.current[key]) return futureEffectsRef.current[key];
+      const factory = runtime[factoryName];
+      if (typeof factory !== 'function') return null;
+      const effect = (factory as (options?: Record<string, unknown>) => AIWaterMotionEffect)({});
+      futureEffectsRef.current[key] = effect;
+      return effect;
+    };
+
+    const selectionEffect = getEffect('selectionRipple', 'createSelectionRipple');
+    const selectionPayload = { phase, selectionRect, targetTextRect };
+    if (selectionEffect && (phase === 'selected' || phase === 'listening' || phase === 'processing')) {
+      safeCall(() => selectionEffect.show?.(selectionPayload));
+      safeCall(() => selectionEffect.update?.(selectionPayload));
+    } else {
+      safeCall(() => selectionEffect?.hide?.());
+    }
+
+    const textLoader = getEffect('textTransformLoader', 'createTextTransformLoader');
+    if (textLoader && phase === 'processing') {
+      safeCall(() => textLoader.show?.({ phase, targetTextRect }));
+      safeCall(() => textLoader.update?.({ phase, targetTextRect }));
+    } else {
+      safeCall(() => textLoader?.hide?.());
+    }
+
+    const mergeGesture = getEffect('mergeGesture', 'createMergeGesture');
+    if (mergeGesture && (phase === 'mergeGesture' || phase === 'mergePrompt')) {
+      safeCall(() => mergeGesture.show?.({ phase, path: mergePath, tableRect }));
+      safeCall(() => mergeGesture.update?.({ phase, path: mergePath, tableRect }));
+    } else {
+      safeCall(() => mergeGesture?.hide?.());
+    }
+
+    const tableMergeLoader = getEffect('tableMergeLoader', 'createTableMergeLoader');
+    if (tableMergeLoader && phase === 'mergeProcessing') {
+      safeCall(() => tableMergeLoader.show?.({ phase, tableRect }));
+      safeCall(() => tableMergeLoader.update?.({ phase, tableRect }));
+    } else {
+      safeCall(() => tableMergeLoader?.hide?.());
+    }
+  }, [mergePath, phase, runtime, selectionRect, tableRect, targetTextRect]);
+
+  return {
+    isAvailable: Boolean(runtime),
+    hasSelectionRipple: typeof runtime?.createSelectionRipple === 'function',
+    hasTextTransformLoader: typeof runtime?.createTextTransformLoader === 'function',
+    hasMergeGesture: typeof runtime?.createMergeGesture === 'function',
+    hasTableMergeLoader: typeof runtime?.createTableMergeLoader === 'function',
+    hasTableSwipeMerge: typeof runtime?.createTableSwipeMerge === 'function',
+    hasEdgeGlow: typeof runtime?.createEdgeGlowLayer === 'function',
+  };
+}
+
 export function App() {
   const [phase, setPhase] = useState<DemoPhase>('writing');
   const [cursorPosition, setCursorPosition] = useState<Point>({ x: 1196, y: 648 });
   const [isDraggingTarget, setIsDraggingTarget] = useState(false);
+  const [isTargetDragPreview, setIsTargetDragPreview] = useState(false);
   const [isDrawingMerge, setIsDrawingMerge] = useState(false);
   const [mergePath, setMergePath] = useState<Point[]>([]);
   const [paperScroll, setPaperScroll] = useState(0);
   const [hasRewriteCompleted, setHasRewriteCompleted] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'listening' | 'unsupported' | 'error'>('idle');
+  const [mergeCommandText, setMergeCommandText] = useState('');
   const targetTextRef = useRef<HTMLSpanElement>(null);
+  const targetLineRef = useRef<HTMLParagraphElement>(null);
   const selectionRef = useRef<HTMLSpanElement>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const targetDragStart = useRef<Point | null>(null);
+  const targetDragActive = useRef(false);
   const moveTrail = useRef<
     Array<{ x: number; y: number; t: number; axis: 'x' | 'y'; direction: number; distance: number }>
   >([]);
@@ -171,6 +656,7 @@ export function App() {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const transcriptRef = useRef('');
   const typewriterTimers = useRef<number[]>([]);
+  const mergeTypewriterTimers = useRef<number[]>([]);
 
   const targetText = hasRewriteCompleted || isAfterTextRewrite(phase) ? revisedResult : originalResult;
   const hasSelection =
@@ -184,6 +670,8 @@ export function App() {
     setHasRewriteCompleted(isAfterTextRewrite(nextPhase));
     if (nextPhase !== 'selected') {
       setIsDraggingTarget(false);
+      setIsTargetDragPreview(false);
+      targetDragActive.current = false;
     }
   }, []);
 
@@ -194,6 +682,24 @@ export function App() {
     },
     [setGuidedPhase],
   );
+
+  const selectionRect = getRect(selectionRef.current);
+  const targetTextRect = getRect(targetTextRef.current);
+  const tableRect = getRect(tableWrapRef.current);
+  const remoteAIWater = useRemoteAIWater({
+    phase,
+    cursorPosition,
+    voiceTranscript,
+    voiceStatus,
+    mergeCommandText,
+    selectionRect,
+    targetTextRect,
+    tableRect,
+    tableElement: tableWrapRef.current,
+    mergePath,
+    setGuidedPhase,
+    setCursorPosition,
+  });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -213,11 +719,6 @@ export function App() {
       return () => window.clearTimeout(timer);
     }
 
-    if (phase === 'mergePrompt') {
-      const timer = window.setTimeout(() => setGuidedPhase('mergeProcessing'), 650);
-      return () => window.clearTimeout(timer);
-    }
-
     if (phase === 'mergeProcessing') {
       const timer = window.setTimeout(() => {
         setMergePath([]);
@@ -227,6 +728,41 @@ export function App() {
     }
 
     return undefined;
+  }, [phase, setGuidedPhase]);
+
+  useEffect(() => {
+    mergeTypewriterTimers.current.forEach((timer) => window.clearTimeout(timer));
+    mergeTypewriterTimers.current = [];
+
+    if (phase !== 'mergePrompt') {
+      setMergeCommandText('');
+      return undefined;
+    }
+
+    const command = '合并单元格';
+    setMergeCommandText('');
+
+    const startTimer = window.setTimeout(() => {
+      [...command].forEach((character, index) => {
+        const characterTimer = window.setTimeout(() => {
+          setMergeCommandText(command.slice(0, index + 1));
+        }, index * 90);
+        mergeTypewriterTimers.current.push(characterTimer);
+      });
+
+      const finishTimer = window.setTimeout(
+        () => setGuidedPhase('mergeProcessing'),
+        command.length * 90 + 520,
+      );
+      mergeTypewriterTimers.current.push(finishTimer);
+    }, 130);
+
+    mergeTypewriterTimers.current.push(startTimer);
+
+    return () => {
+      mergeTypewriterTimers.current.forEach((timer) => window.clearTimeout(timer));
+      mergeTypewriterTimers.current = [];
+    };
   }, [phase, setGuidedPhase]);
 
   useEffect(() => {
@@ -250,7 +786,7 @@ export function App() {
   useEffect(() => {
     if (phase !== 'selected') return undefined;
 
-    const timer = window.setTimeout(() => setGuidedPhase('listening'), 180);
+    const timer = window.setTimeout(() => setGuidedPhase('listening'), 650);
     return () => window.clearTimeout(timer);
   }, [phase, setGuidedPhase]);
 
@@ -421,6 +957,7 @@ export function App() {
     (nextPoint: Point) => {
       setCursorPosition(nextPoint);
 
+      if (remoteAIWater.isAvailable) return;
       if (hasRewriteCompleted || (phase !== 'writing' && phase !== 'scrolled')) return;
 
       const now = performance.now();
@@ -466,7 +1003,7 @@ export function App() {
         moveTrail.current = [];
       }
     },
-    [hasRewriteCompleted, phase, setGuidedPhase],
+    [remoteAIWater.isAvailable, hasRewriteCompleted, phase, setGuidedPhase],
   );
 
   const handlePointerMove = useCallback(
@@ -492,60 +1029,136 @@ export function App() {
     return () => window.removeEventListener('mousemove', handleNativeMouseMove);
   }, [processCursorMove]);
 
-  const startTargetDrag = useCallback(
-    (event: React.PointerEvent) => {
+  const beginTargetDrag = useCallback(
+    (point: Point) => {
       if (phase !== 'waterPointer') return;
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      targetDragStart.current = { x: event.clientX, y: event.clientY };
+      window.getSelection()?.removeAllRanges();
+      targetDragActive.current = true;
+      targetDragStart.current = point;
+      setCursorPosition(point);
       setIsDraggingTarget(true);
+      setIsTargetDragPreview(false);
     },
     [phase],
   );
 
+  const startTargetDrag = useCallback(
+    (event: React.PointerEvent) => {
+      if (phase !== 'waterPointer') return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      beginTargetDrag({ x: event.clientX, y: event.clientY });
+    },
+    [beginTargetDrag, phase],
+  );
+
   const updateTargetDrag = useCallback(
     (event: React.PointerEvent | PointerEvent) => {
-      if (!isDraggingTarget || phase !== 'waterPointer' || !targetDragStart.current) return;
+      if (!targetDragActive.current || phase !== 'waterPointer' || !targetDragStart.current) return;
 
       const deltaX = event.clientX - targetDragStart.current.x;
       const deltaY = event.clientY - targetDragStart.current.y;
+      setCursorPosition({ x: event.clientX, y: event.clientY });
+      window.getSelection()?.removeAllRanges();
+      if (Math.hypot(deltaX, deltaY) >= 6) {
+        setIsTargetDragPreview(true);
+      }
       if (Math.hypot(deltaX, deltaY) >= 28 && Math.abs(deltaX) >= 18) {
+        window.getSelection()?.removeAllRanges();
+        targetDragActive.current = false;
+        setIsDraggingTarget(false);
+        setIsTargetDragPreview(false);
         setGuidedPhase('selected');
       }
     },
-    [isDraggingTarget, phase, setGuidedPhase],
+    [phase, setGuidedPhase],
   );
 
   useEffect(() => {
-    const handleWindowPointerMove = (event: PointerEvent) => updateTargetDrag(event);
-    const handleWindowMouseMove = (event: MouseEvent) => updateTargetDrag(event as PointerEvent);
-    const handleWindowPointerUp = () => {
-      targetDragStart.current = null;
-      setIsDraggingTarget(false);
+    const isInsideTargetGestureZone = (event: PointerEvent | MouseEvent) => {
+      const targetRect = targetLineRef.current?.getBoundingClientRect();
+      const tableRect = tableWrapRef.current?.getBoundingClientRect();
+      if (!targetRect) return false;
+
+      const left = targetRect.left - 36;
+      const right = targetRect.right + 36;
+      const top = targetRect.top - 46;
+      const tableTop = tableRect?.top ?? targetRect.bottom + 84;
+      const bottom = Math.min(targetRect.bottom + 58, tableTop - 8);
+
+      return (
+        event.clientX >= left &&
+        event.clientX <= right &&
+        event.clientY >= top &&
+        event.clientY <= bottom
+      );
     };
 
-    if (isDraggingTarget) {
-      window.addEventListener('pointermove', handleWindowPointerMove);
-      window.addEventListener('pointerup', handleWindowPointerUp);
-      window.addEventListener('pointercancel', handleWindowPointerUp);
-      window.addEventListener('mousemove', handleWindowMouseMove);
-      window.addEventListener('mouseup', handleWindowPointerUp);
-    }
+    const handleWindowPointerDown = (event: PointerEvent) => {
+      if (phase !== 'waterPointer') return;
+      if (targetDragActive.current) return;
+      if (!isInsideTargetGestureZone(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      beginTargetDrag({ x: event.clientX, y: event.clientY });
+    };
+    const handleWindowMouseDown = (event: MouseEvent) => {
+      if (phase !== 'waterPointer') return;
+      if (targetDragActive.current) return;
+      if (!isInsideTargetGestureZone(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      beginTargetDrag({ x: event.clientX, y: event.clientY });
+    };
+    const handleWindowPointerMove = (event: PointerEvent) => {
+      if (targetDragActive.current) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      updateTargetDrag(event);
+    };
+    const handleWindowMouseMove = (event: MouseEvent) => {
+      if (targetDragActive.current) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      updateTargetDrag(event as PointerEvent);
+    };
+    const handleWindowPointerUp = () => {
+      window.getSelection()?.removeAllRanges();
+      targetDragStart.current = null;
+      targetDragActive.current = false;
+      setIsDraggingTarget(false);
+      setIsTargetDragPreview(false);
+    };
+
+    window.addEventListener('pointerdown', handleWindowPointerDown, { capture: true });
+    window.addEventListener('mousedown', handleWindowMouseDown, { capture: true });
+    window.addEventListener('pointermove', handleWindowPointerMove, { capture: true });
+    window.addEventListener('pointerup', handleWindowPointerUp, { capture: true });
+    window.addEventListener('pointercancel', handleWindowPointerUp, { capture: true });
+    window.addEventListener('mousemove', handleWindowMouseMove, { capture: true });
+    window.addEventListener('mouseup', handleWindowPointerUp, { capture: true });
 
     return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove);
-      window.removeEventListener('pointerup', handleWindowPointerUp);
-      window.removeEventListener('pointercancel', handleWindowPointerUp);
-      window.removeEventListener('mousemove', handleWindowMouseMove);
-      window.removeEventListener('mouseup', handleWindowPointerUp);
+      window.removeEventListener('pointerdown', handleWindowPointerDown, { capture: true });
+      window.removeEventListener('mousedown', handleWindowMouseDown, { capture: true });
+      window.removeEventListener('pointermove', handleWindowPointerMove, { capture: true });
+      window.removeEventListener('pointerup', handleWindowPointerUp, { capture: true });
+      window.removeEventListener('pointercancel', handleWindowPointerUp, { capture: true });
+      window.removeEventListener('mousemove', handleWindowMouseMove, { capture: true });
+      window.removeEventListener('mouseup', handleWindowPointerUp, { capture: true });
     };
-  }, [isDraggingTarget, updateTargetDrag]);
+  }, [beginTargetDrag, phase, updateTargetDrag]);
 
   const endTargetDrag = useCallback(
     (event: React.PointerEvent) => {
       if (!isDraggingTarget) return;
       event.currentTarget.releasePointerCapture(event.pointerId);
       setIsDraggingTarget(false);
+      setIsTargetDragPreview(false);
+      targetDragActive.current = false;
       targetDragStart.current = null;
     },
     [isDraggingTarget],
@@ -555,10 +1168,10 @@ export function App() {
     (event: React.MouseEvent) => {
       if (phase !== 'waterPointer') return;
       event.preventDefault();
-      targetDragStart.current = { x: event.clientX, y: event.clientY };
-      setIsDraggingTarget(true);
+      event.stopPropagation();
+      beginTargetDrag({ x: event.clientX, y: event.clientY });
     },
-    [phase],
+    [beginTargetDrag, phase],
   );
 
   const updateTargetMouseDrag = useCallback(
@@ -567,8 +1180,11 @@ export function App() {
   );
 
   const endTargetMouseDrag = useCallback(() => {
+    window.getSelection()?.removeAllRanges();
     targetDragStart.current = null;
+    targetDragActive.current = false;
     setIsDraggingTarget(false);
+    setIsTargetDragPreview(false);
   }, []);
 
   const startListening = useCallback(() => {
@@ -605,7 +1221,7 @@ export function App() {
 
   const startMergeDrawing = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (phase !== 'completed') return;
+      if (!mergeStartPhases.includes(phase)) return;
       const point = pointInTable(event);
       if (!point) return;
 
@@ -648,10 +1264,10 @@ export function App() {
         setGuidedPhase('mergePrompt');
       } else if (phase === 'mergeGesture') {
         setMergePath([]);
-        setGuidedPhase('completed');
+        setGuidedPhase(hasRewriteCompleted ? 'completed' : 'waterPointer');
       }
     },
-    [isDrawingMerge, mergePath, phase, setGuidedPhase],
+    [hasRewriteCompleted, isDrawingMerge, mergePath, phase, setGuidedPhase],
   );
 
   const stageClass = useMemo(() => `stage phase-${phase}`, [phase]);
@@ -705,13 +1321,25 @@ export function App() {
               <section className="paper-section result-section">
                 <h2>3. 结果分析</h2>
                 <p
-                  className={`target-line ${hasSelection ? 'is-selected' : ''} ${
-                    phase === 'processing' ? 'is-processing' : ''
-                  } ${phase === 'completed' ? 'is-completed' : ''}`}
+                  ref={targetLineRef}
+                  className={`target-line ${
+                    isTargetDragPreview && phase === 'waterPointer' ? 'is-dragging' : ''
+                  } ${hasSelection ? 'is-selected' : ''} ${phase === 'processing' ? 'is-processing' : ''} ${
+                    phase === 'completed' ? 'is-completed' : ''
+                  }`}
                 >
                   <span
                     ref={hasSelection ? selectionRef : undefined}
                     className="target-selection"
+                  >
+                    <span ref={targetTextRef}>{targetText}</span>
+                    {phase === 'processing' && (
+                      <ProcessingCausticLoader />
+                    )}
+                  </span>
+                  <span
+                    className="target-drag-capture"
+                    aria-hidden="true"
                     onPointerDown={startTargetDrag}
                     onPointerMove={updateTargetDrag}
                     onPointerUp={endTargetDrag}
@@ -719,10 +1347,7 @@ export function App() {
                     onMouseDown={startTargetMouseDrag}
                     onMouseMove={updateTargetMouseDrag}
                     onMouseUp={endTargetMouseDrag}
-                  >
-                    <span ref={targetTextRef}>{targetText}</span>
-                    {phase === 'processing' && <span className="water-loading" />}
-                  </span>
+                  />
                 </p>
               </section>
               <ResultTable
@@ -733,6 +1358,9 @@ export function App() {
                 onPointerDown={startMergeDrawing}
                 onPointerMove={updateMergeDrawing}
                 onPointerUp={finishMergeDrawing}
+                useRemoteMergeGesture={remoteAIWater.hasMergeGesture}
+                useRemoteTableMergeLoader={remoteAIWater.hasTableMergeLoader}
+                useRemoteTableSwipeMerge={remoteAIWater.hasTableSwipeMerge}
               />
               <section className="paper-section discussion-section">
                 <h2>4. 讨论</h2>
@@ -743,16 +1371,20 @@ export function App() {
         </div>
       </div>
 
-      {isWaterPhase(phase) && <WaterAura />}
-      {isWaterPhase(phase) && (
+      {isWaterPhase(phase) && !remoteAIWater.hasEdgeGlow && <WaterAura />}
+      {isWaterPhase(phase) && !remoteAIWater.isAvailable && (
         <WaterCursor
           phase={phase}
           position={cursorPosition}
           voiceTranscript={voiceTranscript}
           voiceStatus={voiceStatus}
+          mergeCommandText={mergeCommandText}
           onBubbleClick={startListening}
           onBubblePointerDown={holdToListen}
         />
+      )}
+      {phase === 'mergePrompt' && remoteAIWater.isAvailable && (
+        <MergeCommandBubble position={cursorPosition} text={mergeCommandText} />
       )}
     </main>
   );
@@ -793,6 +1425,9 @@ function ResultTable({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  useRemoteMergeGesture,
+  useRemoteTableMergeLoader,
+  useRemoteTableSwipeMerge,
 }: {
   isMerged: boolean;
   phase: DemoPhase;
@@ -801,6 +1436,9 @@ function ResultTable({
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
+  useRemoteMergeGesture: boolean;
+  useRemoteTableMergeLoader: boolean;
+  useRemoteTableSwipeMerge: boolean;
 }) {
   const pathData =
     path.length > 0
@@ -810,11 +1448,13 @@ function ResultTable({
   return (
     <div
       ref={tableWrapRef}
-      className={`table-interaction phase-${phase} ${isMerged ? 'is-merged' : ''}`}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      className={`table-interaction phase-${phase} ${isMerged ? 'is-merged' : ''} ${
+        useRemoteTableSwipeMerge ? 'is-remote-table-swipe' : ''
+      }`}
+      onPointerDown={useRemoteTableSwipeMerge ? undefined : onPointerDown}
+      onPointerMove={useRemoteTableSwipeMerge ? undefined : onPointerMove}
+      onPointerUp={useRemoteTableSwipeMerge ? undefined : onPointerUp}
+      onPointerCancel={useRemoteTableSwipeMerge ? undefined : onPointerUp}
     >
       {isMerged ? (
         <table className="result-table merged-table">
@@ -859,7 +1499,9 @@ function ResultTable({
         </table>
       )}
 
-      {pathData && (phase === 'mergeGesture' || phase === 'mergePrompt') && (
+      <div className="merge-gesture-capture" aria-hidden="true" />
+
+      {pathData && !useRemoteTableSwipeMerge && (phase === 'mergeGesture' || phase === 'mergePrompt') && (
         <svg className="merge-gesture-layer" aria-hidden="true">
           <path className="merge-gesture-glow" d={pathData} />
           <path className="merge-gesture-stroke" d={pathData} />
@@ -878,12 +1520,246 @@ function ResultTable({
   );
 }
 
-function MergeBubble() {
+function MergeBubble({ text }: { text: string }) {
   return (
-    <>
-      <Mic2 size={24} strokeWidth={2.2} />
-      <span>合并单元格</span>
-    </>
+    <span>{text || ' '}</span>
+  );
+}
+
+function ProcessingCausticLoader() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
+
+    let frame = 0;
+    let dpr = 1;
+    let start = 0;
+    const clampValue = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+    const smoothstep = (a: number, b: number, value: number) => {
+      const n = clampValue((value - a) / (b - a), 0, 1);
+      return n * n * (3 - 2 * n);
+    };
+
+    const fitCanvas = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+      canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    };
+
+    const fluidCapsulePath = (
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      bulgeCenter: number,
+      bulge: number,
+      phase: number,
+    ) => {
+      const radius = height / 2;
+      const cy = y + radius;
+      const steps = 180;
+      const localAmp = bulge * 0.06;
+      const radiusAt = (px: number) => {
+        const g = Math.exp(-(((px - bulgeCenter) / (width * 0.18)) ** 2));
+        return radius + bulge * g;
+      };
+      const centerYAt = (px: number) => cy + Math.sin(px * 0.035 + phase) * localAmp;
+      const yOnCapsule = (px: number, sign: -1 | 1) => {
+        let baseHalf;
+        if (px < x + radius) {
+          const dx = px - (x + radius);
+          baseHalf = Math.sqrt(Math.max(0, radius * radius - dx * dx));
+        } else if (px > x + width - radius) {
+          const dx = px - (x + width - radius);
+          baseHalf = Math.sqrt(Math.max(0, radius * radius - dx * dx));
+        } else {
+          baseHalf = radius;
+        }
+
+        return centerYAt(px) + sign * baseHalf * (radiusAt(px) / radius);
+      };
+
+      const points: Array<[number, number]> = [];
+      for (let index = 0; index <= steps; index += 1) {
+        const px = x + width * (index / steps);
+        points.push([px, yOnCapsule(px, -1)]);
+      }
+      for (let index = steps; index >= 0; index -= 1) {
+        const px = x + width * (index / steps);
+        points.push([px, yOnCapsule(px, 1)]);
+      }
+
+      context.beginPath();
+      const last = points[points.length - 1];
+      const first = points[0];
+      context.moveTo((last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5);
+      for (let index = 0; index < points.length; index += 1) {
+        const point = points[index];
+        const nextPoint = points[(index + 1) % points.length];
+        context.quadraticCurveTo(
+          point[0],
+          point[1],
+          (point[0] + nextPoint[0]) * 0.5,
+          (point[1] + nextPoint[1]) * 0.5,
+        );
+      }
+      context.closePath();
+    };
+
+    const draw = (timestamp: number) => {
+      if (!start) start = timestamp;
+      const time = (timestamp - start) / 1000;
+      const width = canvas.width;
+      const height = canvas.height;
+      context.clearRect(0, 0, width, height);
+      context.save();
+      context.scale(dpr, dpr);
+
+      const viewWidth = canvas.clientWidth;
+      const viewHeight = canvas.clientHeight;
+      const cycle = 3.25;
+      const progress = (time % cycle) / cycle;
+      const pillWidth = Math.max(1, viewWidth - 24);
+      const pillHeight = clampValue(viewHeight * 0.38, 22, 30);
+      const x = 12;
+      const y = (viewHeight - pillHeight) / 2 + 1;
+      const sweepWidth = pillWidth * 0.38;
+      const pass1 = smoothstep(0.02, 0.12, progress) * (1 - smoothstep(0.43, 0.53, progress));
+      const pass2 = smoothstep(0.38, 0.5, progress) * (1 - smoothstep(0.76, 0.86, progress));
+      const progress1 = smoothstep(0.02, 0.5, progress);
+      const progress2 = smoothstep(0.38, 0.82, progress);
+      const sweepX1 = x - pillWidth * 0.28 + progress1 * (pillWidth + sweepWidth * 0.22);
+      const sweepX2 = x - pillWidth * 0.28 + progress2 * (pillWidth + sweepWidth * 0.22);
+      const sweepC1 = sweepX1 + sweepWidth * 0.5;
+      const sweepC2 = sweepX2 + sweepWidth * 0.5;
+      const dominant2 = pass1 < 0.045 && pass2 > 0;
+      const sweepC = dominant2 ? sweepC2 : sweepC1;
+      const sweepActive = Math.max(pass1, pass2);
+      const inPill = clampValue(1 - Math.abs(sweepC - (x + pillWidth / 2)) / (pillWidth * 0.62), 0, 1) * sweepActive;
+      const bulge = 1.6 + 10.4 * inPill;
+      const phase = time * 4.8;
+      const settlePos = dominant2 ? progress2 : progress1;
+      const solidStop = clampValue(settlePos * 0.86 + 0.08, 0, 1);
+
+      context.shadowColor = 'rgba(190,226,255,.42)';
+      context.shadowBlur = 13 + inPill * 14;
+      context.filter = `blur(${1.1 + inPill * 0.7}px)`;
+      fluidCapsulePath(x, y, pillWidth, pillHeight, sweepC, bulge * 0.44, phase);
+      const glass = context.createLinearGradient(x, y, x + pillWidth, y);
+      glass.addColorStop(0, 'rgba(251,253,255,.72)');
+      glass.addColorStop(clampValue(solidStop - 0.22, 0, 1), 'rgba(188,220,255,.42)');
+      glass.addColorStop(clampValue(solidStop - 0.03, 0, 1), 'rgba(224,236,255,.5)');
+      glass.addColorStop(clampValue(solidStop + 0.13, 0, 1), 'rgba(156,202,255,.2)');
+      glass.addColorStop(1, 'rgba(255,255,255,.12)');
+      context.fillStyle = glass;
+      context.fill();
+      context.filter = 'none';
+      context.shadowBlur = 0;
+
+      context.save();
+      context.filter = `blur(${7 + inPill * 7}px)`;
+      context.globalAlpha = 0.46;
+      fluidCapsulePath(x, y, pillWidth, pillHeight, sweepC, bulge * 0.68, phase);
+      const soft = context.createLinearGradient(x, y, x + pillWidth, y);
+      soft.addColorStop(0, 'rgba(255,255,255,.84)');
+      soft.addColorStop(0.35, 'rgba(96,171,255,.34)');
+      soft.addColorStop(0.58, 'rgba(20,74,175,.16)');
+      soft.addColorStop(0.82, 'rgba(236,243,255,.6)');
+      soft.addColorStop(1, 'rgba(255,255,255,.78)');
+      context.fillStyle = soft;
+      context.fill();
+      context.restore();
+
+      context.save();
+      context.filter = `blur(${3.4 + inPill * 2.2}px)`;
+      fluidCapsulePath(x, y, pillWidth, pillHeight, sweepC, bulge * 0.56, phase);
+      const body = context.createLinearGradient(x, y, x + pillWidth, y);
+      body.addColorStop(0, 'rgba(255,255,255,.58)');
+      body.addColorStop(clampValue(solidStop - 0.18, 0, 1), 'rgba(174,211,255,.28)');
+      body.addColorStop(clampValue(solidStop + 0.03, 0, 1), 'rgba(226,239,255,.38)');
+      body.addColorStop(clampValue(solidStop + 0.2, 0, 1), 'rgba(82,146,236,.12)');
+      body.addColorStop(1, 'rgba(255,255,255,.1)');
+      context.fillStyle = body;
+      context.fill();
+      context.filter = 'none';
+
+      context.save();
+      context.globalCompositeOperation = 'screen';
+      context.filter = `blur(${14 + inPill * 16}px)`;
+      const drawBloom = (cx: number, active: number) => {
+        const local = clampValue(1 - Math.abs(cx - (x + pillWidth / 2)) / (pillWidth * 0.62), 0, 1) * active;
+        if (local <= 0.001) return;
+        const bloom = context.createRadialGradient(cx, y + pillHeight * 0.5, 0, cx, y + pillHeight * 0.5, pillHeight * (1.75 + local * 0.9));
+        bloom.addColorStop(0, `rgba(255,255,255,${(0.8 * local).toFixed(3)})`);
+        bloom.addColorStop(0.32, `rgba(140,211,255,${(0.5 * local).toFixed(3)})`);
+        bloom.addColorStop(0.62, `rgba(118,96,255,${(0.34 * local).toFixed(3)})`);
+        bloom.addColorStop(1, 'rgba(255,255,255,0)');
+        context.fillStyle = bloom;
+        context.beginPath();
+        context.ellipse(cx, y + pillHeight * 0.5, pillHeight * (1.8 + local * 0.7), pillHeight * (0.74 + local * 0.42), 0, 0, Math.PI * 2);
+        context.fill();
+      };
+      drawBloom(sweepC1, pass1);
+      drawBloom(sweepC2, pass2);
+      context.restore();
+
+      const drawSweep = (cx: number, active: number) => {
+        const local = clampValue(1 - Math.abs(cx - (x + pillWidth / 2)) / (pillWidth * 0.62), 0, 1) * active;
+        if (local <= 0.001) return;
+        const sweepPos = clampValue((cx - x) / pillWidth, 0, 1);
+        const sweep = context.createLinearGradient(x, y, x + pillWidth, y);
+        sweep.addColorStop(0, 'rgba(255,255,255,0)');
+        sweep.addColorStop(clampValue(sweepPos - 0.38, 0, 1), 'rgba(255,255,255,0)');
+        sweep.addColorStop(clampValue(sweepPos - 0.16, 0, 1), `rgba(255,255,255,${(0.46 * local).toFixed(3)})`);
+        sweep.addColorStop(clampValue(sweepPos + 0.04, 0, 1), `rgba(138,213,255,${(0.32 * local).toFixed(3)})`);
+        sweep.addColorStop(clampValue(sweepPos + 0.24, 0, 1), `rgba(113,91,255,${(0.2 * local).toFixed(3)})`);
+        sweep.addColorStop(clampValue(sweepPos + 0.42, 0, 1), 'rgba(255,255,255,0)');
+        sweep.addColorStop(1, 'rgba(255,255,255,0)');
+        context.fillStyle = sweep;
+        context.save();
+        context.filter = `blur(${5.8 + local * 5.5}px)`;
+        fluidCapsulePath(x, y, pillWidth, pillHeight, sweepC, bulge * 0.56, phase);
+        context.fill();
+        context.restore();
+      };
+      drawSweep(sweepC1, pass1);
+      drawSweep(sweepC2, pass2);
+
+      context.restore();
+      context.restore();
+      frame = requestAnimationFrame(draw);
+    };
+
+    fitCanvas();
+    const resizeObserver = new ResizeObserver(fitCanvas);
+    resizeObserver.observe(canvas);
+    frame = requestAnimationFrame(draw);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+    };
+  }, []);
+
+  return <canvas ref={canvasRef} className="processing-caustic-loader" aria-hidden="true" />;
+}
+
+function MergeCommandBubble({ position, text }: { position: Point; text: string }) {
+  return (
+    <div
+      className="merge-command-layer"
+      style={{ '--cursor-x': `${position.x}px`, '--cursor-y': `${position.y}px` } as React.CSSProperties}
+      aria-hidden="true"
+    >
+      <div className="voice-bubble is-merge">
+        <MergeBubble text={text} />
+      </div>
+    </div>
   );
 }
 
@@ -903,6 +1779,7 @@ function WaterCursor({
   position,
   voiceTranscript,
   voiceStatus,
+  mergeCommandText,
   onBubbleClick,
   onBubblePointerDown,
 }: {
@@ -910,6 +1787,7 @@ function WaterCursor({
   position: Point;
   voiceTranscript: string;
   voiceStatus: 'idle' | 'listening' | 'unsupported' | 'error';
+  mergeCommandText: string;
   onBubbleClick: () => void;
   onBubblePointerDown: () => void;
 }) {
@@ -935,7 +1813,7 @@ function WaterCursor({
           type="button"
         >
           {shouldShowMergeBubble ? (
-            <MergeBubble />
+            <MergeBubble text={mergeCommandText} />
           ) : shouldShowSpeech ? (
             <>
               <Mic2 size={24} strokeWidth={2.2} />
